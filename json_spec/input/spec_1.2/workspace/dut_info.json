@@ -128,6 +128,36 @@
 			"description": "Maximum time (in seconds) to wait for the host OS to come back after a reboot",
 			"type": "int",
 			"value": 900
+		},
+		"HostCommandTimeout": {
+			"description": "Timeout (in seconds) of each host command of the host perturbation tests (F91-F94), and how long the host has to go down after HostRebootCommand",
+			"type": "int",
+			"value": 300
+		},
+		"HostPerturbationStartPercent": {
+			"description": "PercentComplete of the staging task at which the host perturbation tests (F91-F94) start perturbing the host (0: as soon as staging is in progress)",
+			"type": "int",
+			"value": 0
+		},
+		"HostInbandLoadCommand": {
+			"description": "Host command run on every poll while FW staging is in progress (F91), e.g. in-band queries of the devices. See Host Perturbation Tests in the README",
+			"type": "string",
+			"value": ""
+		},
+		"HostDeviceResetCommand": {
+			"description": "Host command that resets the devices, run once while FW staging is in progress (F92), e.g. a GPU reset",
+			"type": "string",
+			"value": ""
+		},
+		"HostDriverReloadCommand": {
+			"description": "Host command that unloads and reloads the device driver, run once while FW staging is in progress (F93)",
+			"type": "string",
+			"value": ""
+		},
+		"HostRebootCommand": {
+			"description": "Host command that reboots the host OS, run once while FW staging is in progress (F94), e.g. systemctl reboot",
+			"type": "string",
+			"value": ""
 		}
 	},
 	"required": [
