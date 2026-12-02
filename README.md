@@ -412,6 +412,13 @@ This implementation provides:
             - Snippets for interfaces, test groups and test cases simplify new tests.
             - easy replace of TODO in the snippet creates runnable test case quickly.
 
+### Unit tests
+
+    `unit_tests/` holds pytest unit tests. They run without a device: the host perturbation scenarios run the real
+    `ctam.py` against a fake Redfish task server and a fake host. Run them from the repository root:
+
+        pytest unit_tests
+
 ## 🔮 Upcoming changes
 
     - More test cases
