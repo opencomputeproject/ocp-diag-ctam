@@ -90,6 +90,16 @@ def test_failed_command_does_not_take_effect():
     assert harness.logs[0][0] == LogSeverity.WARNING
 
 
+def test_failure_detail_falls_back_to_stdout():
+    # e.g. nvidia-smi -r, which reports reset errors on stdout
+    stdout = "Error encountered during reset of GPU 0: Driver Not Loaded\nGPU 1 was successfully reset.\n"
+    harness = Harness(DEVICE_RESET, [HostCommandResult("the command", 255, stdout=stdout)])
+    harness.runner.poll({"PercentComplete": 0})
+    assert harness.runner.failure_detail() == (
+        "rc=255, stdout: Error encountered during reset of GPU 0: Driver Not Loaded / GPU 1 was successfully reset."
+    )
+
+
 def test_load_runs_on_every_poll_and_takes_effect_if_any_run_does():
     harness = Harness(INBAND_LOAD, [1, 0, 0])
     for percent in (0, 20, 40):
