@@ -90,6 +90,14 @@ def test_failed_command_does_not_take_effect():
     assert harness.logs[0][0] == LogSeverity.WARNING
 
 
+def test_failure_detail_falls_back_to_stdout():
+    # Some tools report errors on stdout.
+    stdout = "device 0: reset failed\ndevice 1: reset done\n"
+    harness = Harness(DEVICE_RESET, [HostCommandResult("the command", 255, stdout=stdout)])
+    harness.runner.poll({"PercentComplete": 0})
+    assert harness.runner.failure_detail() == ("rc=255, stdout: device 0: reset failed / device 1: reset done")
+
+
 def test_load_runs_on_every_poll_and_takes_effect_if_any_run_does():
     harness = Harness(INBAND_LOAD, [1, 0, 0])
     for percent in (0, 20, 40):

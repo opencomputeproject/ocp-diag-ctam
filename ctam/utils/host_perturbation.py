@@ -25,8 +25,8 @@ _FAILED_REBOOT_WATCH_SECONDS = 60
 _MIN_REBOOT_WATCH_SECONDS = 30
 # Exit statuses of a reboot command that leave a reboot possible: 0, and 255 when ssh loses the connection.
 _REBOOT_MAY_BE_UNDERWAY = (0, 255)
-# Last characters of a failed command's stderr kept in the logs and the failure reason.
-_STDERR_TAIL = 300
+# Last characters of a failed command's output kept in the logs and the failure reason.
+_OUTPUT_TAIL = 300
 
 
 @dataclass(frozen=True)
@@ -53,12 +53,22 @@ DRIVER_RELOAD = Perturbation("DriverReload", "HostDriverReloadCommand")
 HOST_REBOOT = Perturbation("HostReboot", "HostRebootCommand", expect_disconnect=True)
 
 
+def _tail(text: str) -> str:
+    """The end of a command's output on one line, for logs and failure reasons."""
+    return " / ".join(line.strip() for line in text.splitlines() if line.strip())[-_OUTPUT_TAIL:]
+
+
 def _detail(result: HostCommandResult) -> str:
     """Why a host command failed, for logs and failure reasons."""
     if result.error:
         return result.error
-    stderr = result.stderr.strip()
-    return f"rc={result.rc}" + (f", stderr: {stderr[-_STDERR_TAIL:]}" if stderr else "")
+    detail = f"rc={result.rc}"
+    # Some tools report errors on stdout.
+    if result.stderr.strip():
+        detail += f", stderr: {_tail(result.stderr)}"
+    elif result.stdout.strip():
+        detail += f", stdout: {_tail(result.stdout)}"
+    return detail
 
 
 @dataclass
