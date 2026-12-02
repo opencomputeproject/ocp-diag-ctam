@@ -158,6 +158,28 @@ class FWUpdateIfc(FunctionalIfc, metaclass=Meta):
 
         return VersionsDifferent, failure_reason
     
+    def ctam_stage_task_failed_only_on_excluded_targets(self, task):
+        """
+        :Description:       Some platforms (e.g. AMI BMC) cannot filter PLDM targets by chassis URI, so excluded
+                            components (e.g. EROT) may still be attempted and may fail. Checks whether a staging
+                            task that went to Exception failed only on components in exclude_targets_list, in
+                            which case staging counts as succeeded for the included components.
+        :param task:        JSON of the finished staging task
+        :returns:           True if every failure message of the task names only excluded components
+        :rtype:             Bool
+        """
+        exclude_list = self.dut().redfish_uri_config.get("GPU_FWUpdate", {}).get("exclude_targets_list", [])
+        if not exclude_list or task.get("TaskState") != "Exception":
+            return False
+        failure_msgs = [
+            m.get("Message", "")
+            for m in task.get("Messages", [])
+            if "failed" in m.get("Message", "").lower() or "exception" in m.get("Message", "").lower()
+        ]
+        if not failure_msgs:
+            return False
+        return all(any(exc in msg for exc in exclude_list) for msg in failure_msgs if "failed" in msg.lower())
+
     def ctam_stage_time_check(self, stage_time):
         FwStagingTimeMax = self.dut().dut_config["FwStagingTimeMax"]["value"]
         if stage_time > FwStagingTimeMax:
@@ -260,28 +282,11 @@ class FWUpdateIfc(FunctionalIfc, metaclass=Meta):
                 )
                 self.test_run().add_log(LogSeverity.DEBUG, msg)
                 # If task went to Exception, check if ALL failing components are in exclude_targets_list.
-                # Some platforms (e.g. AMI BMC) cannot filter PLDM targets by chassis URI, so excluded
-                # components (e.g. EROT) may still be attempted and may fail. If every failure message
-                # names only an excluded component, treat staging as succeeded for the included components.
                 if not StageFWOOB_Status and image_type not in self.NegativeTestImages:
-                    exclude_list = self.dut().redfish_uri_config.get("GPU_FWUpdate", {}).get("exclude_targets_list", [])
-                    if exclude_list and JSONData.get("TaskState") == "Exception":
-                        task_messages = JSONData.get("Messages", [])
-                        failure_msgs = [
-                            m.get("Message", "")
-                            for m in task_messages
-                            if "failed" in m.get("Message", "").lower() or "exception" in m.get("Message", "").lower()
-                        ]
-                        if failure_msgs:
-                            all_failures_excluded = all(
-                                any(exc in msg for exc in exclude_list)
-                                for msg in failure_msgs
-                                if "failed" in msg.lower()
-                            )
-                            if all_failures_excluded:
-                                msg = f"Task Exception but all failing components are in exclude_targets_list — treating staging as success."
-                                self.test_run().add_log(LogSeverity.WARNING, msg)
-                                StageFWOOB_Status = True
+                    if self.ctam_stage_task_failed_only_on_excluded_targets(JSONData):
+                        msg = f"Task Exception but all failing components are in exclude_targets_list — treating staging as success."
+                        self.test_run().add_log(LogSeverity.WARNING, msg)
+                        StageFWOOB_Status = True
 
                 if image_type in self.NegativeTestImages:
                     if "TaskState" in JSONData and "TaskStatus" in JSONData:
