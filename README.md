@@ -265,6 +265,52 @@ Test runner knobs can be modified in `test_runner.json` to enable different logg
     
   * The `sshtunnel` library in Python is a handy tool for creating SSH tunnels, allowing you to programmatically set up and manage SSH    port forwarding. It can be used to establish both local and remote port forwarding
 
+## 🖥️ Host Connection
+
+Most tests talk to the device under test only through Redfish. Tests that act in-band also need to run commands on the host OS of the system under test, i.e. the OS running on the host CPU. Configure the host in `dut_info.json`:
+
+| Property            | Definition |
+| :---                | :---       |
+| `HostIPAddress`     | IP address or hostname of the host OS. The built-in SSH client uses the `.netrc` credentials for this address.
+| `HostPort`          | SSH port of the host OS (default 22).
+| `HostSSHKeyFile`    | Optional private key file for the built-in SSH client.
+| `HostCommandPrefix` | Optional local command that runs a host command given as its last argument, used instead of the built-in SSH client, e.g. `ssh -o BatchMode=yes root@myhost`. Use it for jump hosts, SSH certificates, `sshpass` or any other wrapper.
+| `HostBootWaitTime`  | Maximum time in seconds to wait for the host OS to come back after a reboot (default 900).
+
+Host commands are logged with the Redfish commands of each test in `RedfishCommandDetails`. A host command that starts a background process must redirect all of the process's standard streams (e.g. `nohup cmd </dev/null >/dev/null 2>&1 &`), or the command waits for the process to exit.
+
+### Host Perturbation Tests
+
+Four tests check that the host OS cannot disrupt an out-of-band firmware update. Each one stages a full device update while it perturbs the host OS in one way, then activates the update with an AC power cycle and verifies the firmware inventory:
+
+| Test | Perturbation | Host command (`dut_info.json`) | Runs |
+| :--- | :---         | :---                           | :--- |
+| F91  | In-band load of the devices, e.g. device queries | `HostInbandLoadCommand`   | On every poll of the staging task |
+| F92  | Device reset, e.g. a GPU reset or a PCIe function level reset | `HostDeviceResetCommand`  | Once |
+| F93  | Device driver unload and reload | `HostDriverReloadCommand` | Once |
+| F94  | Host OS reboot | `HostRebootCommand`       | Once, then the test waits for the host to come back |
+
+The tests share these properties:
+
+| Property                       | Definition |
+| :---                           | :---       |
+| `HostCommandTimeout`           | Timeout in seconds of each host command, and how long the host has to go down after `HostRebootCommand` (default 300).
+| `HostPerturbationStartPercent` | `PercentComplete` of the staging task at which the perturbation starts (default 0: as soon as staging is in progress).
+
+A test passes if staging completes, the perturbation takes effect while staging is in progress, the update activates and the firmware inventory matches the flashed bundle. The perturbation takes effect if its command exits 0 (for F91: at least once), or for F94 if the host goes down and comes back within `HostBootWaitTime`. A test fails if its command is empty, so configure only the perturbations your platform supports, and run only those tests.
+
+To show that the update really activated, each test flashes a bundle whose versions differ from the installed firmware: `GPU_FW_IMAGE`, or `GPU_FW_IMAGE_BACKUP` if the device already runs `GPU_FW_IMAGE`. Configure `GPU_FW_IMAGE_BACKUP` with an older bundle (as for F0); otherwise the test flashes the installed versions again and warns that the version check cannot show the update activated. A test that flashed the backup image leaves the device on it, so finish a run with F1 if needed.
+
+Example for NVIDIA GPUs on a Linux host. GPU resets and driver unloads fail while a process holds the GPUs, so the example stops the persistence daemon around them. Unload and reload all the NVIDIA modules loaded on your host (check `lsmod`), e.g. also `nvidia_modeset` or `nvidia_drm`:
+
+```json
+"HostInbandLoadCommand": {"value": "for i in $(seq 20); do nvidia-smi -q > /dev/null; done"},
+"HostDeviceResetCommand": {"value": "systemctl stop nvidia-persistenced; nvidia-smi -r; rc=$?; systemctl start nvidia-persistenced; exit $rc"},
+"HostDriverReloadCommand": {"value": "systemctl stop nvidia-persistenced; modprobe -r nvidia_uvm nvidia_modeset nvidia && modprobe nvidia && modprobe nvidia_modeset && modprobe nvidia_uvm; rc=$?; systemctl start nvidia-persistenced; exit $rc"},
+"HostRebootCommand": {"value": "systemctl reboot"},
+"HostCommandTimeout": {"value": 600}
+```
+
 ## Why Consolidation is Needed
 
 In many testing environments, it may not be possible or practical to execute all test cases in a single continuous run. This can happen due to:
@@ -365,6 +411,13 @@ This implementation provides:
         - Useful Code snippets to jump start new test development
             - Snippets for interfaces, test groups and test cases simplify new tests.
             - easy replace of TODO in the snippet creates runnable test case quickly.
+
+### Unit tests
+
+    `unit_tests/` holds pytest unit tests. They run without a device: the host perturbation scenarios run the real
+    `ctam.py` against a fake Redfish task server and a fake host. Run them from the repository root:
+
+        pytest unit_tests
 
 ## 🔮 Upcoming changes
 
