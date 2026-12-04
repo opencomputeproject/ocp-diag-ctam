@@ -40,6 +40,7 @@ from ocptv.output import (
 )
 from interfaces.comptool_dut import CompToolDut
 from utils.logger_utils import LoggingWriter, LogSanitizer, BuiltInLogSanitizers
+from utils import log_sanitize_utils
 
 from version import __version__
 COUNTER = 0
@@ -112,6 +113,7 @@ class TestRunner:
         self.overall_test_result_dict = None
         self.t_execution_time = 0
         self.output_dir = logs_output_dir
+        self._logs_output_dir = logs_output_dir  # output_dir may be re-pointed later
         self.workspace_dir = workspace_dir
         self.consolidate = consolidate
         self.response_check_name = None
@@ -586,6 +588,7 @@ class TestRunner:
                 self.comp_tool_dut.clean_up()
             if hasattr(self, 'writer'):
                 self.post_proces_logs(self.writer.log_file)
+            self._sanitize_run_folder()
             if not self._executed_any_test:
                 log_msg = (
                     "No runnable CTAM tests were executed for this "
@@ -1527,8 +1530,26 @@ class TestRunner:
         finally:
             if self.comp_tool_dut:
                 self.comp_tool_dut.clean_up()
+            self._sanitize_run_folder()
             return status_code, exit_string
     
+
+    def _sanitize_run_folder(self):
+        """
+        Final SanitizeLog pass: mask the configured addresses and passwords in every file of the
+        run folder and report any that remain. Never raises and never prints a secret value.
+        """
+        if not getattr(self, "sanitize_logs", False):
+            return
+        try:
+            secrets = log_sanitize_utils.collect_secrets(
+                getattr(self, "dut_config", None), getattr(self, "net_rc", None))
+            for folder in dict.fromkeys((self.output_dir, self._logs_output_dir)):
+                if folder and os.path.isdir(folder):
+                    for rel_path, reason in log_sanitize_utils.sanitize_run_folder(folder, secrets):
+                        print(f"ERROR: SanitizeLog: {reason}: {os.path.join(folder, rel_path)}")
+        except Exception as e:
+            print(f"WARNING: SanitizeLog final pass failed: {repr(e)}")
 
     def create_json_configuration(self):
         try:
