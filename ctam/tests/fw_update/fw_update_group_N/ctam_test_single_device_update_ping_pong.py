@@ -95,8 +95,16 @@ class CTAMTestSingleDeviceUpdatePingPong(TestCase):
         loops = 2
         failure_reason = ""
 
-        self.specific_targets = ast.literal_eval(self.dut().uri_builder.format_uri(redfish_str="{specific_targets}", component_type="GPU_FWUpdate"))
+        self.specific_targets = self.group.fw_update_ifc.ctam_get_single_device_targets()
+        if self.specific_targets is None:
+            step0 = self.test_run().add_step(f"{self.__class__.__name__} run(), step1")  # type: ignore
+            with step0.scope():
+                step0.add_log(LogSeverity.ERROR, f"{self.test_id} : Single Device Target Configuration Invalid")
+            failure_reason = "Single Device Target Configuration Invalid"
+            result = False
         for i in range(loops):
+            if not result:
+                break
             step1 = self.test_run().add_step(f"{self.__class__.__name__} run(), step1")  # type: ignore
             with step1.scope():
                 self.specific_targets = self.group.fw_update_ifc.ctam_selectpartiallist(
@@ -104,7 +112,8 @@ class CTAMTestSingleDeviceUpdatePingPong(TestCase):
                     excluded_targets=self.excluded_targets,
                     specific_targets=self.specific_targets
                 )
-                if self.specific_targets:
+                # A list of Ids is a selection; True (nothing to select) or [] is not.
+                if isinstance(self.specific_targets, list) and self.specific_targets:
                     step1.add_log(LogSeverity.INFO, f"{self.test_id} : Single Device Selected")
                 else:
                     step1.add_log(LogSeverity.ERROR, f"{self.test_id} : Single Device Selection Failed")

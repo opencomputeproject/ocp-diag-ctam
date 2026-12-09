@@ -96,9 +96,14 @@ class CTAMTestSingleFWUpdateStagingInterruptionWithACReset(TestCase):
 
         step1 = self.test_run().add_step(f"{self.__class__.__name__} run(), step1")  # type: ignore
         with step1.scope():
-            if self.group.fw_update_ifc.ctam_selectpartiallist(
+            single_device_targets = self.group.fw_update_ifc.ctam_get_single_device_targets()
+            if single_device_targets is None:
+                step1.add_log(LogSeverity.ERROR, f"{self.test_id} : Single Device Target Configuration Invalid")
+                failure_reason += "Single Device Target Configuration Invalid"
+                result = False
+            elif self.group.fw_update_ifc.ctam_selectpartiallist(
                 count=1,
-                specific_targets=ast.literal_eval(self.dut().uri_builder.format_uri(redfish_str="{specific_targets}", component_type="GPU_FWUpdate"))
+                specific_targets=single_device_targets
             ):
                 step1.add_log(LogSeverity.INFO, f"{self.test_id} : Single Device Selected")
             else:
@@ -121,7 +126,9 @@ class CTAMTestSingleFWUpdateStagingInterruptionWithACReset(TestCase):
             with step3.scope():
                 status, status_msg, task_id, _ = self.group.fw_update_ifc.ctam_stage_fw(
                     partial=1, wait_for_stage_completion=False, image_type="backup",
-                    specific_targets=ast.literal_eval(self.dut().uri_builder.format_uri(redfish_str="{specific_targets}", component_type="GPU_FWUpdate"))
+                    # Configured inventory Ids when given; with an empty list the stage call
+                    # reads GPU_FWUpdate.specific_targets itself, as before.
+                    specific_targets=single_device_targets
                     )
                 failure_reason = status_msg
                 if status:

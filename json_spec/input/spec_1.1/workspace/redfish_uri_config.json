@@ -10,6 +10,7 @@
 		"MultiPartFormData":true,
 		"HttpPushUriTargets":"HttpPushUriTargets",
 		"specific_targets":"[]",
+		"single_device_targets":"[]",
         "exclude_targets_list": [],
 		"MultiPartPushUriSupport":false,
 		"IsMultiPart":false,

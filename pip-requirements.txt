@@ -27,6 +27,7 @@ requests-unixsocket
 alive_progress>=3.1.4
 progressbar2>=4.5.0
 sshtunnel==0.3.0
+zstandard
 Sphinx
 sphinx-rtd-theme
 sphinx_autodoc_typehints
