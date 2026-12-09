@@ -70,7 +70,7 @@ class HostConnection:
     * If HostCommandPrefix is set, the command is appended to it as a single argument and run
       locally, e.g. with "ssh -o BatchMode=yes root@myhost". Use it for jump hosts, SSH
       certificates, sshpass or any other wrapper.
-    * Otherwise the built-in SSH client (paramiko) connects to HostIPAddress:HostPort, with the
+    * Otherwise the built-in SSH client (paramiko) connects to HostIPAddress:HostSSHPort, with the
       .netrc credentials for HostIPAddress and/or HostSSHKeyFile.
 
     Nothing connects until the first command, so runs that do not use the host are unaffected.
@@ -97,7 +97,7 @@ class HostConnection:
 
         self._config_errors = []
         self.ip_address = value("HostIPAddress", "")
-        self.port = integer("HostPort", 22)
+        self.port = integer("HostSSHPort", 22)
         self.ssh_key_file = value("HostSSHKeyFile", None)
         self.command_prefix = value("HostCommandPrefix", "")
         self.boot_wait_time = integer("HostBootWaitTime", 900)

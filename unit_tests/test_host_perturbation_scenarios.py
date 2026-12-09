@@ -239,7 +239,11 @@ def setup_scenario(scenario_dir, config):
             is_down=lambda: host_is_down(host_dir),
             address=SSH_ADDRESS,
         )
-        for key, value in {"HostIPAddress": SSH_ADDRESS, "HostPort": ssh_server.port, "HostCommandPrefix": ""}.items():
+        for key, value in {
+            "HostIPAddress": SSH_ADDRESS,
+            "HostSSHPort": ssh_server.port,
+            "HostCommandPrefix": "",
+        }.items():
             dut["properties"].setdefault(key, {})["value"] = value
         netrc = f"machine {SSH_ADDRESS}\nlogin root\npassword {password}\n" + netrc
     write_json(os.path.join(workspace, "dut_info.json"), dut)

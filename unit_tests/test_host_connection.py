@@ -24,7 +24,7 @@ def connection(**settings):
 def ssh_connection(server, tmp_path, password="secret", **settings):
     netrc_path = tmp_path / "netrc"
     netrc_path.write_text(f"machine {server.address}\nlogin root\npassword {password}\n")
-    config = {"HostIPAddress": {"value": server.address}, "HostPort": {"value": server.port}}
+    config = {"HostIPAddress": {"value": server.address}, "HostSSHPort": {"value": server.port}}
     config.update({key: {"value": value} for key, value in settings.items()})
     return HostConnection(config, netrc.netrc(str(netrc_path)))
 
@@ -47,10 +47,10 @@ def test_not_configured():
 
 
 def test_bad_integer_setting_is_reported_when_used():
-    host = connection(HostCommandPrefix="sh -c", HostPort="twenty-two")
+    host = connection(HostCommandPrefix="sh -c", HostSSHPort="twenty-two")
     assert host.port == 22  # the default, so that tests that do not use the host still run
     result = host.run("true")
-    assert result.rc is None and "HostPort must be an integer" in result.error
+    assert result.rc is None and "HostSSHPort must be an integer" in result.error
 
 
 # --- command-prefix transport --------------------------------------------------------------------

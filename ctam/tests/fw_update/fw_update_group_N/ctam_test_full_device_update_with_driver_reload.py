@@ -39,7 +39,7 @@ LICENSE file in the root directory of this source tree.
                                            Optional - <exclude_targets_list>, <HttpPushUriTargets>, <IsMultiPart>, <MultiPartFormData>
 
         <dut_info.json>                   : Required - <HostIPAddress> or <HostCommandPrefix>, <HostDriverReloadCommand>, <FwActivationTimeMax>, <PowerOffWaitTime>, <PowerOnWaitTime>, <IdleWaitTimeAfterFirmwareUpdate>, <PowerOffCommand>, <PowerOnCommand>
-                                           Optional - <HostPort>, <HostSSHKeyFile>, <HostCommandTimeout>, <HostPerturbationStartPercent>, <SingleShotPowerCycle>, <SingleShotPowerCycleCommand>, <SingleShotPowerCycleTimeOut>
+                                           Optional - <HostSSHPort>, <HostSSHKeyFile>, <HostCommandTimeout>, <HostPerturbationStartPercent>, <SingleShotPowerCycle>, <SingleShotPowerCycleCommand>, <SingleShotPowerCycleTimeOut>
 
         <package_info.json>               : Required - GPU_FW_IMAGE <Path>, <Package>, <JSON>
                                            Optional - GPU_FW_IMAGE_BACKUP (an older bundle, flashed when the device already runs GPU_FW_IMAGE), <HasSignature>, <SignatureStructBytes>

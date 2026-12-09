@@ -272,7 +272,7 @@ Most tests talk to the device under test only through Redfish. Tests that act in
 | Property            | Definition |
 | :---                | :---       |
 | `HostIPAddress`     | IP address or hostname of the host OS. The built-in SSH client uses the `.netrc` credentials for this address.
-| `HostPort`          | SSH port of the host OS (default 22).
+| `HostSSHPort`       | SSH port of the host OS (default 22).
 | `HostSSHKeyFile`    | Optional private key file for the built-in SSH client.
 | `HostCommandPrefix` | Optional local command that runs a host command given as its last argument, used instead of the built-in SSH client, e.g. `ssh -o BatchMode=yes root@myhost`. Use it for jump hosts, SSH certificates, `sshpass` or any other wrapper.
 | `HostBootWaitTime`  | Maximum time in seconds to wait for the host OS to come back after a reboot (default 900).

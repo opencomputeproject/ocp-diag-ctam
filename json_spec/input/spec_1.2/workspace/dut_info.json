@@ -109,7 +109,7 @@
 			"type": "string",
 			"value": ""
 		},
-		"HostPort": {
+		"HostSSHPort": {
 			"description": "SSH port of the host OS",
 			"type": "int",
 			"value": 22
