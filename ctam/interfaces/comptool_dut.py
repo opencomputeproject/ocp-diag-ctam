@@ -266,10 +266,16 @@ class CompToolDut(Dut):
                     responseData = json.loads(response.text)  # Convert response text to a Python dictionary
                 except:
                     # If JSON conversion fails, log a warning and return raw text instead
-                    err_msg = "Service responded with invalid JSON at URI {}\n{},Returning text data".format(
-                        uri, response.text)
-                    self.logger.warning(err_msg)
-                    responseData = response.text    # If conversion fails, use the raw response text
+                    # The body itself is logged once, below, and only when it is short text:
+                    # binary downloads (for example dump archives) would bloat the log.
+                    body = response.text
+                    err_msg = "Service responded with invalid JSON at URI {} ({} characters), returning text data".format(
+                        uri, len(body))
+                    self.logger.write(json.dumps({"severity": "warning", "Message": err_msg}))
+                    if len(body) <= 4096 and all(c.isprintable() or c in "\r\n\t" for c in body):
+                        responseData = body
+                    else:
+                        responseData = "Non-JSON response body of {} characters not logged".format(len(body))
                 msg.update({
                     "ResponseCode": response.status,
                     "Response":responseData, # FIXME: self-test report cannot be converted to dict # FIXED: Throws error in some cases when response.dict is used and the response body is empty

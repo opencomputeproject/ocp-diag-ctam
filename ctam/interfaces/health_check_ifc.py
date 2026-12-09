@@ -69,13 +69,20 @@ class HealthCheckIfc(FunctionalIfc, metaclass=Meta):
         :return:                            list of LogServices uri
         :rtype:                             list
         """
+        # Visited-URI list owned by this instance, with the same lifetime as
+        # logservice_uri_dict. ctam_redfish_uri_deep_hunt's own default is a mutable list
+        # shared by every caller in the process, so a new instance (empty dict) would skip
+        # the URIs an earlier instance had already visited and find nothing.
+        if not hasattr(self, "_logservice_uri_analyzed"):
+            self._logservice_uri_analyzed = []
+        uri_analyzed = self._logservice_uri_analyzed
         for resource_collection in resource_collection_list:
             # Skip populating the list for this resource if it's present already
             if resource_collection not in self.logservice_uri_dict:
                 URI = "/redfish/v1/" + resource_collection
                 logservice_uri_list = []
                 self.ctam_redfish_uri_deep_hunt(
-                    URI, "LogServices", logservice_uri_list
+                    URI, "LogServices", logservice_uri_list, uri_analyzed
                 )
                 self.logservice_uri_dict[resource_collection] = logservice_uri_list
                 self.logservice_uri_list.extend(logservice_uri_list)

@@ -538,6 +538,24 @@ class FunctionalIfc:
         self.test_run().add_log(LogSeverity.DEBUG, msg)
         return data
 
+    def _restart_ssh_tunnel_if_inactive(self):
+        """
+        :Description:   Restart the SSH tunnel if one is configured and no longer active.
+                        With SSHTunnel: false (DUT reached directly) there is no tunnel object,
+                        and an sshpass-based tunnel is only a flag with no restart support, so in
+                        both cases there is nothing to restart.
+
+        :returns:       True if a tunnel was restarted, False otherwise
+        :rtype:         bool
+        """
+        tunnel = getattr(getattr(self.dut(), "ssh_tunnel", None), "ssh_tunnel", None)
+        if not hasattr(tunnel, "is_active") or not hasattr(tunnel, "restart"):
+            return False
+        if not tunnel.is_active:
+            tunnel.restart()
+            return True
+        return False
+
     def NodeACReset(self):
         """
         :Description:       It will Reset the node.
@@ -590,8 +608,8 @@ class FunctionalIfc:
             time.sleep(self.dut().dut_config.get("PowerOnWaitTime", {}).get("value", 300))
             self.test_run().add_log(LogSeverity.INFO, "Power ON wait time done")
             # The channel connection may be inactive since the power cycle was initiated by logging into the DUT.
-            if (single_shot_power_cycle_triggered and not self.dut().ssh_tunnel.ssh_tunnel.is_active):
-                self.dut().ssh_tunnel.ssh_tunnel.restart()
+            if single_shot_power_cycle_triggered:
+                self._restart_ssh_tunnel_if_inactive()
         else:
             power_off_command = self.dut().dut_config.get("PowerOffCommand", {}).get("value", "")
             power_on_command = self.dut().dut_config.get("PowerOnCommand", {}).get("value", "")
@@ -791,6 +809,74 @@ class FunctionalIfc:
         
         return JSONData
     
+    @staticmethod
+    def _detect_archive_format(path):
+        """
+        :Description:   Detect archive format from magic bytes.
+        :returns:       one of "xz", "gzip", "zstd", "bz2", "tar" or "unknown"
+        """
+        try:
+            with open(path, "rb") as fd:
+                head = fd.read(512)
+        except OSError:
+            return "unknown"
+        if head.startswith(b"\xfd7zXZ\x00"):
+            return "xz"
+        if head.startswith(b"\x1f\x8b"):
+            return "gzip"
+        if head.startswith(b"\x28\xb5\x2f\xfd"):
+            return "zstd"
+        if head.startswith(b"BZh"):
+            return "bz2"
+        if head[257:262] == b"ustar":
+            return "tar"
+        return "unknown"
+
+    def _handle_zstd_dump(self, dump_tarball_path, dt, check_response):
+        """
+        :Description:   Extract a zstd compressed dump. Needs the zstandard (or pyzstd) python
+                        module; without it the archive is kept and the download is a failure.
+        :returns:       Path to extracted folder, None on failure
+        """
+        import tarfile
+        zstd_mod = None
+        try:
+            import zstandard as zstd_mod
+        except ImportError:
+            try:
+                import pyzstd as zstd_mod
+            except ImportError:
+                zstd_mod = None
+        if zstd_mod is not None:
+            DumpPath = os.path.join(
+                self.dut().workspace_dir, self.dut().logger_path, "{}_dump".format(dt))
+            if hasattr(zstd_mod.ZstdDecompressor, "stream_reader"):
+                with open(dump_tarball_path, "rb") as fd:
+                    with zstd_mod.ZstdDecompressor().stream_reader(fd) as reader:
+                        with tarfile.open(fileobj=reader, mode="r|") as dump:
+                            dump.extractall(DumpPath)
+            else:
+                with zstd_mod.open(dump_tarball_path, "rb") as zf:
+                    with tarfile.open(fileobj=zf, mode="r|") as dump:
+                        dump.extractall(DumpPath)
+            os.remove(dump_tarball_path)
+            folder_size = sum(os.path.getsize(os.path.join(dp, f)) for dp, dn, fn in os.walk(DumpPath) for f in fn)
+            if folder_size > 0:
+                return DumpPath
+            print("Downloaded folder size is 0 KB.")
+            return None
+        # No zstd module installed: the content cannot be checked, so this is a failure.
+        # Keep the archive under its real extension for manual inspection.
+        if dump_tarball_path.endswith(".tar.xz"):
+            zst_path = dump_tarball_path[:-len(".tar.xz")] + ".tar.zst"
+            os.replace(dump_tarball_path, zst_path)
+            dump_tarball_path = zst_path
+        self.test_run().add_log(
+            LogSeverity.ERROR,
+            "Dump is zstd compressed and cannot be unpacked: install the 'zstandard' python module "
+            "(pip install -r pip-requirements.txt). Archive kept at {}.".format(dump_tarball_path))
+        return None
+
     def RedfishDownloadDump(self, DumpURI):
         """
         :Description:              It will download the specified dump using redfish command and untar the downloaded dump.
@@ -817,6 +903,10 @@ class FunctionalIfc:
                     fd.write(response.read)
                 # Unzip the .tar file
                 import tarfile
+                archive_format = self._detect_archive_format(dump_tarball_path)
+                if archive_format == "zstd":
+                    return self._handle_zstd_dump(dump_tarball_path, dt, check_response)
+                # xz/gzip/bz2/plain tar are auto-detected by tarfile (xz behaviour unchanged)
                 dump = tarfile.open(dump_tarball_path)
                 DumpPath = os.path.join(
                     self.dut().workspace_dir,self.dut().logger_path,

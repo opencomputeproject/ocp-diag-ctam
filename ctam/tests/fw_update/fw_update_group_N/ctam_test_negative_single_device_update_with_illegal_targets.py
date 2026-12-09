@@ -94,7 +94,22 @@ class CTAMTestNegativeSingleDeviceUpdateWithIllegalTargets(TestCase):
         result = True
         failure_reason = ""
 
-        component_list = self.group.fw_update_ifc.ctam_get_updateable_devices_in_bundle(illegal=1)
+        component_list = self.group.fw_update_ifc.ctam_get_updateable_devices_in_bundle(illegal=1, filtered=True)
+        if not component_list and not self.group.fw_update_ifc.ctam_build_updatable_device_list(illegal=1):
+            # No non-updateable inventory member exists at all: nothing to attempt.
+            # If such members exist but none is in the bundle, fall through to the
+            # original behaviour (random pick via ctam_selectpartiallist).
+            failure_reason = (
+                "No non-updatable inventory member; illegal-target case not "
+                "applicable on this platform"
+            )
+            step0 = self.test_run().add_step(f"{self.__class__.__name__} run(), step1")  # type: ignore
+            with step0.scope():
+                step0.add_log(LogSeverity.ERROR, f"{self.test_id} : {failure_reason}")
+            self.result = TestResult.FAIL
+            super().run()
+            return self.result, failure_reason
+
         step1 = self.test_run().add_step(f"{self.__class__.__name__} run(), step1")  # type: ignore
         with step1.scope():
             if self.group.fw_update_ifc.ctam_selectpartiallist(
