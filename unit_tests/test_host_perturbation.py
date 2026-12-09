@@ -30,8 +30,10 @@ class FakeHost:
         self.comes_back = True
         self.unreachable_waits = []
         self.reachable_waits = []
+        self.last_probe = None
 
     def is_reachable(self, timeout=15):
+        self.last_probe = HostCommandResult("exit 0", 0 if self.up else None, error="" if self.up else "refused")
         return self.up
 
     def wait_until_unreachable(self, timeout, interval=5):
@@ -42,7 +44,7 @@ class FakeHost:
         self.reachable_waits.append(timeout)
         if self.comes_back:
             self.up = True
-        return self.up
+        return self.is_reachable()
 
 
 class Harness:
@@ -146,8 +148,8 @@ def test_host_that_never_comes_back_is_lost():
     harness.host.comes_back = False
     harness.runner.poll({"PercentComplete": 0})
     harness.runner.stop()
-    assert harness.runner.host_lost
-    assert harness.logs[-1] == (LogSeverity.ERROR, "Host did not come back within 900 s")
+    assert harness.runner.host_lost and harness.runner.lost_reason == "refused"  # from the last check
+    assert harness.logs[-1] == (LogSeverity.ERROR, "Host did not come back within 900 s: refused")
 
 
 @pytest.mark.parametrize("rc", [0, 255, None])

@@ -40,6 +40,11 @@ REBOOT = {"HostRebootCommand": "systemctl reboot"}
 
 
 def scenario(test_id, host_settings, want_result, want_reason="", host=None, task=None, stubs=None, ssh=False):
+    """
+    :param ssh: Reach the host through the built-in SSH client: True, or options: rekey_when_down (see
+                FakeSSHServer), known_hosts (put the host's key in known_hosts), netrc_default_only (the host's
+                credentials only in the .netrc default entry)
+    """
     return dict(
         test_id=test_id,
         host_settings=host_settings,
@@ -73,7 +78,7 @@ SCENARIOS = {
         "F94",
         dict(REBOOT, HostBootWaitTime=3),
         "FAIL",
-        "Host OS did not come back within 3 s",
+        "Host OS did not come back within 3 s: rc=255, stderr: fake host: ssh: connect to host fakehost port 22",
         host={"downtime": 10**6},
         task={"complete_after": 30},
     ),
@@ -175,6 +180,30 @@ SCENARIOS = {
         "Host OS is not reachable: AuthenticationException: Authentication failed",
         ssh=True,
     ),
+    "ssh_netrc_default_entry_not_used": scenario(
+        "F92",
+        RESET,
+        "FAIL",
+        "Host OS is not reachable: SSHException: No authentication methods available",
+        ssh={"netrc_default_only": True},
+    ),
+    "ssh_reject_unknown_host": scenario(
+        "F92",
+        dict(RESET, HostKeyPolicy="reject"),
+        "FAIL",
+        f"Host OS is not reachable: SSHException: Server '[{SSH_ADDRESS}]:",
+        ssh=True,
+    ),
+    "ssh_reject_known_host": scenario("F92", dict(RESET, HostKeyPolicy="reject"), "PASS", ssh={"known_hosts": True}),
+    "ssh_host_key_changes_during_reboot": scenario(
+        "F94",
+        dict(REBOOT, HostBootWaitTime=3),
+        "FAIL",
+        "Host OS did not come back within 3 s: BadHostKeyException: Host key for server",
+        host={"downtime": 1},
+        task={"complete_after": 80},
+        ssh={"rekey_when_down": True},
+    ),
 }
 
 
@@ -205,6 +234,7 @@ def setup_scenario(scenario_dir, config):
     shutil.copytree(TEMPLATES, workspace)
     host_dir = os.path.join(scenario_dir, "host")
     os.makedirs(host_dir)
+    os.makedirs(os.path.join(scenario_dir, "home", ".ssh"))
     write_json(os.path.join(host_dir, "state.json"), config["host"])
     write_json(os.path.join(scenario_dir, "task.json"), config["task"])
     write_json(os.path.join(scenario_dir, "stubs.json"), config["stubs"])
@@ -234,10 +264,12 @@ def setup_scenario(scenario_dir, config):
     ssh_server = None
     netrc = "default\nlogin unused\npassword unused\n"
     if config["ssh"]:
+        options = config["ssh"] if isinstance(config["ssh"], dict) else {}
         ssh_server = FakeSSHServer(
             command_argv=lambda command: [sys.executable, os.path.join(HARNESS, "fake_host.py"), host_dir, command],
             is_down=lambda: host_is_down(host_dir),
             address=SSH_ADDRESS,
+            rekey_when_down=options.get("rekey_when_down", False),
         )
         for key, value in {
             "HostIPAddress": SSH_ADDRESS,
@@ -245,7 +277,14 @@ def setup_scenario(scenario_dir, config):
             "HostCommandPrefix": "",
         }.items():
             dut["properties"].setdefault(key, {})["value"] = value
-        netrc = f"machine {SSH_ADDRESS}\nlogin root\npassword {password}\n" + netrc
+        if options.get("netrc_default_only"):
+            netrc = f"default\nlogin root\npassword {password}\n"
+        else:
+            netrc = f"machine {SSH_ADDRESS}\nlogin root\npassword {password}\n" + netrc
+        if options.get("known_hosts"):
+            key = ssh_server.host_key
+            with open(os.path.join(scenario_dir, "home", ".ssh", "known_hosts"), "w") as f:
+                f.write(f"[{SSH_ADDRESS}]:{ssh_server.port} {key.get_name()} {key.get_base64()}\n")
     write_json(os.path.join(workspace, "dut_info.json"), dut)
     with open(os.path.join(workspace, ".netrc"), "w") as f:
         f.write(netrc)
@@ -254,7 +293,7 @@ def setup_scenario(scenario_dir, config):
 
 def run_scenario(scenario_dir, config):
     ssh_server = setup_scenario(scenario_dir, config)
-    env = dict(os.environ, CTAM_DIR=CTAM_DIR, PYTHONUNBUFFERED="1")
+    env = dict(os.environ, CTAM_DIR=CTAM_DIR, PYTHONUNBUFFERED="1", HOME=os.path.join(scenario_dir, "home"))
     env.pop("SSH_AUTH_SOCK", None)  # no agent keys (and no security key prompts)
     start = time.monotonic()
     try:

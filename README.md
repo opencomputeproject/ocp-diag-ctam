@@ -271,11 +271,14 @@ Most tests talk to the device under test only through Redfish. Tests that act in
 
 | Property            | Definition |
 | :---                | :---       |
-| `HostIPAddress`     | IP address or hostname of the host OS. The built-in SSH client uses the `.netrc` credentials for this address.
+| `HostIPAddress`     | IP address or hostname of the host OS. The built-in SSH client logs in with the `.netrc` entry for this address (a `login` alone is enough with `HostSSHKeyFile`), never with the `default` entry, which usually holds the BMC credentials.
 | `HostSSHPort`       | SSH port of the host OS (default 22).
 | `HostSSHKeyFile`    | Optional private key file for the built-in SSH client.
+| `HostKeyPolicy`     | What the built-in SSH client does with a host that is not in `~/.ssh/known_hosts`: `auto` (default) accepts the host's key, then only that key for the rest of the run, e.g. after a reboot; `reject` refuses to connect.
 | `HostCommandPrefix` | Optional local command that runs a host command given as its last argument, used instead of the built-in SSH client, e.g. `ssh -o BatchMode=yes root@myhost`. Use it for jump hosts, SSH certificates, `sshpass` or any other wrapper.
 | `HostBootWaitTime`  | Maximum time in seconds to wait for the host OS to come back after a reboot (default 900).
+
+The built-in SSH client always checks the host's key against `~/.ssh/known_hosts` and refuses a host whose key differs from the one there. To add the host to the file, connect to it once with `ssh`. With `HostCommandPrefix`, the wrapper checks host keys, e.g. `ssh -o StrictHostKeyChecking=yes`.
 
 Host commands are logged with the Redfish commands of each test in `RedfishCommandDetails`. A host command that starts a background process must redirect all of the process's standard streams (e.g. `nohup cmd </dev/null >/dev/null 2>&1 &`), or the command waits for the process to exit.
 

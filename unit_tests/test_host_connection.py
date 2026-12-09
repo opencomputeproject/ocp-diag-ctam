@@ -11,6 +11,7 @@ LICENSE file in the root directory of this source tree.
 import netrc
 import time
 
+import paramiko
 import pytest
 
 from fake_ssh_server import FakeSSHServer
@@ -21,12 +22,38 @@ def connection(**settings):
     return HostConnection({key: {"value": value} for key, value in settings.items()})
 
 
-def ssh_connection(server, tmp_path, password="secret", **settings):
+def ssh_connection(server, tmp_path, password="secret", netrc_text=None, **settings):
     netrc_path = tmp_path / "netrc"
-    netrc_path.write_text(f"machine {server.address}\nlogin root\npassword {password}\n")
+    if netrc_text is None:
+        netrc_text = f"machine {server.address}\nlogin root\npassword {password}\n"
+    netrc_path.write_text(netrc_text)
     config = {"HostIPAddress": {"value": server.address}, "HostSSHPort": {"value": server.port}}
     config.update({key: {"value": value} for key, value in settings.items()})
     return HostConnection(config, netrc.netrc(str(netrc_path)))
+
+
+def write_known_hosts(home, server, key=None, hashed=False):
+    name = f"[{server.address}]:{server.port}"
+    if hashed:
+        name = paramiko.HostKeys.hash_host(name)
+    key = key or server.host_key
+    lines = [
+        "# comment",
+        "@cert-authority *.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA",  # paramiko's loader fails on it
+        "not a host key line",
+        f"{name} {key.get_name()} {key.get_base64()}",
+    ]
+    (home / ".ssh" / "known_hosts").write_text("\n".join(lines) + "\n")
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    """A home directory of the test's own: no known_hosts, no SSH keys and no SSH agent of the user."""
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    return home
 
 
 @pytest.fixture
@@ -51,6 +78,12 @@ def test_bad_integer_setting_is_reported_when_used():
     assert host.port == 22  # the default, so that tests that do not use the host still run
     result = host.run("true")
     assert result.rc is None and "HostSSHPort must be an integer" in result.error
+
+
+def test_bad_host_key_policy_is_reported_when_used():
+    host = connection(HostCommandPrefix="sh -c", HostKeyPolicy="sometimes")
+    result = host.run("true")
+    assert result.rc is None and "HostKeyPolicy must be one of auto, reject, not 'sometimes'" in result.error
 
 
 # --- command-prefix transport --------------------------------------------------------------------
@@ -78,6 +111,7 @@ def test_probe_and_reachability():
     assert connection(HostCommandPrefix="sh -c").is_reachable()
     down = connection(HostCommandPrefix="false")  # "false 'exit 0'" exits 1, like ssh failing to connect
     assert not down.is_reachable()
+    assert down.last_probe.rc == 1  # tells why the host does not answer
     assert down.wait_until_unreachable(timeout=5, interval=0)
     assert not down.wait_until_reachable(timeout=0, interval=0)
 
@@ -141,3 +175,50 @@ def test_ssh_reconnects_after_the_connection_drops(server, tmp_path):
 def test_ssh_wrong_password(server, tmp_path):
     result = ssh_connection(server, tmp_path, password="wrong").run("true", timeout=10)
     assert result.rc is None and result.error.startswith("AuthenticationException")
+
+
+# --- built-in SSH transport: credentials and host keys --------------------------------------------
+
+
+def test_ssh_does_not_log_in_with_the_netrc_default_entry(server, tmp_path):
+    # The default entry usually holds the BMC credentials, which must not be sent to the host.
+    host = ssh_connection(server, tmp_path, netrc_text="default\nlogin root\npassword secret\n")
+    result = host.run("true", timeout=10)
+    assert result.rc is None and result.error == "SSHException: No authentication methods available"
+    assert server.passwords_tried == [] and server.logins == 0
+
+
+def test_ssh_auto_accepts_a_new_host_then_only_its_key(server, tmp_path):
+    host = ssh_connection(server, tmp_path)  # HostKeyPolicy defaults to auto
+    assert host.run("true", timeout=10).ok
+    server.drop_connections()
+    time.sleep(0.2)
+    assert host.run("true", timeout=10).ok  # the same key on the next connection
+    server.host_key = paramiko.ECDSAKey.generate()  # e.g. the host was re-imaged while it rebooted
+    server.drop_connections()
+    time.sleep(0.2)
+    result = host.run("true", timeout=10)
+    assert result.rc is None and result.error.startswith("BadHostKeyException: Host key for server")
+    assert server.logins == 2 and len(server.passwords_tried) == 2  # no password for the changed host
+
+
+def test_ssh_auto_refuses_a_key_that_differs_from_known_hosts(server, tmp_path, home):
+    write_known_hosts(home, server, key=paramiko.ECDSAKey.generate())
+    result = ssh_connection(server, tmp_path).run("true", timeout=10)
+    assert result.rc is None and result.error.startswith("BadHostKeyException")
+    assert server.passwords_tried == []
+
+
+def test_ssh_reject_refuses_a_host_not_in_known_hosts(server, tmp_path):
+    result = ssh_connection(server, tmp_path, HostKeyPolicy="reject").run("true", timeout=10)
+    assert result.rc is None
+    assert result.error == f"SSHException: Server '[{server.address}]:{server.port}' not found in known_hosts"
+    assert server.passwords_tried == []
+
+
+@pytest.mark.parametrize("hashed", [False, True])
+def test_ssh_reject_connects_to_a_host_in_known_hosts(server, tmp_path, home, hashed):
+    write_known_hosts(home, server, hashed=hashed)
+    host = ssh_connection(server, tmp_path, HostKeyPolicy="Reject")
+    assert host.run("true", timeout=10).ok
+    assert server.logins == 1

@@ -31,15 +31,27 @@ class FakeSSHServer:
     :param command_argv: Maps an exec request to the local argv to run (default: /bin/sh -c COMMAND)
     :param is_down: Returns True while the host is down
     :param address: Address to listen on
+    :param rekey_when_down: Take a new host key each time the host goes down, like a host re-imaged during a
+                            reboot
     """
 
-    def __init__(self, username="root", password="secret", command_argv=None, is_down=None, address="127.0.0.1"):
+    def __init__(
+        self,
+        username="root",
+        password="secret",
+        command_argv=None,
+        is_down=None,
+        address="127.0.0.1",
+        rekey_when_down=False,
+    ):
         self.username = username
         self.password = password
         self.command_argv = command_argv or (lambda command: ["/bin/sh", "-c", command])
         self.is_down = is_down or (lambda: False)
+        self.rekey_when_down = rekey_when_down
         self.host_key = paramiko.ECDSAKey.generate()
         self.logins = 0  # successful authentications
+        self.passwords_tried = []  # passwords of all the password authentication attempts
         self.refused = 0  # connections closed at once while the host was down
         self.commands = []
         self._transports = []
@@ -92,9 +104,14 @@ class FakeSSHServer:
             transport.close()
 
     def _drop_when_down(self):
+        was_down = False
         while not self._stopped.is_set():
-            if self.is_down():
+            down = self.is_down()
+            if down:
                 self.drop_connections()
+                if self.rekey_when_down and not was_down:
+                    self.host_key = paramiko.ECDSAKey.generate()
+            was_down = down
             time.sleep(0.05)
 
 
@@ -106,6 +123,7 @@ class _Interface(paramiko.ServerInterface):
         return "password"
 
     def check_auth_password(self, username, password):
+        self.server.passwords_tried.append(password)
         if username == self.server.username and password == self.server.password:
             self.server.logins += 1
             return paramiko.AUTH_SUCCESSFUL

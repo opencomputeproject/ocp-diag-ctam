@@ -140,8 +140,9 @@ class HostPerturbationRunner:
         self.timeout_seconds = timeout_seconds
         self.start_percent = start_percent
         self.events: List[PerturbationEvent] = []
-        # The host did not come back from a reboot within HostBootWaitTime.
+        # The host did not come back from a reboot within HostBootWaitTime, and why.
         self.host_lost = False
+        self.lost_reason = ""
         self._run_command = run_command
         self._log = log
         self._start_time = None
@@ -239,7 +240,11 @@ class HostPerturbationRunner:
 
     def _lose_host(self) -> None:
         self.host_lost = True
-        self._log(LogSeverity.ERROR, f"Host did not come back within {self.host.boot_wait_time} s")
+        # The last check tells why, e.g. the host is still down, or it is up with another host key.
+        probe = self.host.last_probe
+        self.lost_reason = _detail(probe) if probe and not probe.ok else ""
+        message = f"Host did not come back within {self.host.boot_wait_time} s"
+        self._log(LogSeverity.ERROR, f"{message}: {self.lost_reason}" if self.lost_reason else message)
 
     def _record(self, result, effective, percent=None, note="") -> None:
         elapsed = time.monotonic() - self._start_time if self._start_time is not None else 0.0
@@ -433,6 +438,8 @@ class HostPerturbationTest:
             failure_reason = f"{name} did not take effect while staging was in progress: {self.runner.failure_detail()}"
         elif self.runner.host_lost:
             failure_reason = f"Host OS did not come back within {test.dut().host.boot_wait_time} s"
+            if self.runner.lost_reason:
+                failure_reason += f": {self.runner.lost_reason}"
         if failure_reason:
             test.staging_failure_reason = failure_reason
             return failure_reason

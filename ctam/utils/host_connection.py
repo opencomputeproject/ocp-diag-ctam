@@ -8,6 +8,7 @@ LICENSE file in the root directory of this source tree.
 """
 
 import logging
+import os
 import shlex
 import subprocess
 import time
@@ -16,6 +17,11 @@ from typing import Optional
 
 # A no-op accepted by POSIX shells, cmd.exe and PowerShell.
 _NO_OP_COMMAND = "exit 0"
+
+# Known host keys of the built-in SSH client: the OpenSSH file of the user running CTAM.
+_KNOWN_HOSTS_FILE = os.path.join("~", ".ssh", "known_hosts")
+# Values of HostKeyPolicy: what the built-in SSH client does with a host that is not in known_hosts.
+_HOST_KEY_POLICIES = ("auto", "reject")
 
 # Log channel of the built-in SSH client. paramiko logs failed connections, e.g. while the host reboots,
 # with tracebacks from its own thread. They are already returned in HostCommandResult.error, so the
@@ -34,6 +40,48 @@ def _text(output) -> str:
     if isinstance(output, bytes):
         return output.decode(errors="replace")
     return output
+
+
+def _load_known_hosts(host_keys) -> None:
+    """
+    Adds the keys of the known_hosts file to host_keys (a paramiko HostKeys). Lines that paramiko cannot
+    parse, such as @cert-authority lines, are skipped: paramiko's own loader fails on them.
+    """
+    from paramiko.hostkeys import HostKeyEntry
+
+    path = os.path.expanduser(_KNOWN_HOSTS_FILE)
+    if not os.path.isfile(path):
+        return
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith(("#", "@")):
+                continue
+            try:
+                entry = HostKeyEntry.from_line(line)
+            except Exception:
+                continue
+            if entry is not None:
+                for name in entry.hostnames:
+                    host_keys.add(name, entry.key.get_name(), entry.key)
+
+
+class _AcceptNewHostKey:
+    """
+    HostKeyPolicy "auto" of the built-in SSH client: accepts the key of a host that is not in known_hosts, and
+    keeps it, so that the later connections of the run (e.g. to the host back from a reboot) accept only that
+    key. paramiko calls missing_host_key() for such a host and refuses the connection if it raises.
+    """
+
+    def __init__(self, accepted_keys: list):
+        """
+        :param accepted_keys: (host key name, key) of the keys accepted so far, extended here
+        """
+        self._accepted_keys = accepted_keys
+
+    def missing_host_key(self, client, hostname, key) -> None:
+        client.get_host_keys().add(hostname, key.get_name(), key)
+        self._accepted_keys.append((hostname, key))
 
 
 @dataclass
@@ -71,7 +119,10 @@ class HostConnection:
       locally, e.g. with "ssh -o BatchMode=yes root@myhost". Use it for jump hosts, SSH
       certificates, sshpass or any other wrapper.
     * Otherwise the built-in SSH client (paramiko) connects to HostIPAddress:HostSSHPort, with the
-      .netrc credentials for HostIPAddress and/or HostSSHKeyFile.
+      credentials of the .netrc entry for HostIPAddress and/or HostSSHKeyFile. It checks the host's
+      key against the user's known_hosts file. HostKeyPolicy says what to do with a host that is not
+      in it: "auto" (default) accepts the host's key, then only that key for the rest of the run (e.g.
+      once a rebooted host is back), and "reject" refuses to connect.
 
     Nothing connects until the first command, so runs that do not use the host are unaffected.
     """
@@ -99,10 +150,17 @@ class HostConnection:
         self.ip_address = value("HostIPAddress", "")
         self.port = integer("HostSSHPort", 22)
         self.ssh_key_file = value("HostSSHKeyFile", None)
+        policy = value("HostKeyPolicy", "auto")
+        self.host_key_policy = str(policy).strip().lower()
+        if self.host_key_policy not in _HOST_KEY_POLICIES:
+            self._config_errors.append(f"HostKeyPolicy must be one of {', '.join(_HOST_KEY_POLICIES)}, not {policy!r}")
         self.command_prefix = value("HostCommandPrefix", "")
         self.boot_wait_time = integer("HostBootWaitTime", 900)
+        # Outcome of the last reachability check, which tells why the host does not answer.
+        self.last_probe: Optional[HostCommandResult] = None
         self._net_rc = net_rc
         self._client = None
+        self._accepted_host_keys = []
 
     @property
     def is_configured(self) -> bool:
@@ -142,9 +200,10 @@ class HostConnection:
     def is_reachable(self, timeout: int = 15) -> bool:
         """
         :param timeout: Seconds to wait for the host to answer
-        :return: True if the host runs a no-op command within the timeout
+        :return: True if the host runs a no-op command within the timeout (see last_probe)
         """
-        return self.probe(timeout).ok
+        self.last_probe = self.probe(timeout)
+        return self.last_probe.ok
 
     def wait_until_reachable(self, timeout: float, interval: int = 15) -> bool:
         """
@@ -263,21 +322,34 @@ class HostConnection:
         import paramiko  # Only the built-in SSH transport needs paramiko.
 
         username = password = None
-        credentials = self._net_rc.authenticators(self.ip_address) if self._net_rc else None
+        # Only the entry of the host itself: netrc.authenticators() would fall back to the "default" entry,
+        # which usually holds the BMC credentials.
+        credentials = self._net_rc.hosts.get(self.ip_address) if self._net_rc else None
         if credentials:
             username, _, password = credentials
         client = paramiko.SSHClient()
         client.set_log_channel(_SSH_LOG_CHANNEL)
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        client.connect(
-            self.ip_address,
-            port=self.port,
-            username=username,
-            password=password or None,
-            key_filename=self.ssh_key_file,
-            timeout=timeout,
-            banner_timeout=timeout,
-            auth_timeout=timeout,
-        )
+        host_keys = client.get_host_keys()
+        _load_known_hosts(host_keys)
+        for name, key in self._accepted_host_keys:
+            host_keys.add(name, key.get_name(), key)
+        if self.host_key_policy == "reject":
+            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        else:
+            client.set_missing_host_key_policy(_AcceptNewHostKey(self._accepted_host_keys))
+        try:
+            client.connect(
+                self.ip_address,
+                port=self.port,
+                username=username,
+                password=password or None,
+                key_filename=self.ssh_key_file,
+                timeout=timeout,
+                banner_timeout=timeout,
+                auth_timeout=timeout,
+            )
+        except Exception:
+            client.close()  # Stops the transport thread of a connection that failed after the handshake.
+            raise
         self._client = client
         return client
