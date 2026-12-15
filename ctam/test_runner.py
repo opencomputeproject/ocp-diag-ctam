@@ -211,7 +211,6 @@ class TestRunner:
         if os.path.isfile(test_runner_json_file):
             with open(test_runner_json_file) as test_runner_json:
                 runner_config = json.load(test_runner_json)
-                # self.output_dir = runner_config["output_override_directory"]
                 self.response_check_name = runner_config.get("test_uri_response_excel", None)
                 
                 self.include_tags_set = set(runner_config["include_tags"])
@@ -289,7 +288,8 @@ class TestRunner:
         test_dir = ""
         if self.include_tags_set  and not self.single_test_override:
             test_dir = f'Tags-{"-".join(self.include_tags_set)}'
-            self.output_dir = os.path.join(self.workspace_dir, "TestRuns", test_dir)
+            # keep tag runs next to the run folder, which honours output_override_directory
+            self.output_dir = os.path.join(os.path.dirname(self._logs_output_dir), test_dir)
        
         self.cmd_output_dir = os.path.join(self.output_dir, "RedfishCommandDetails")
         if not os.path.exists(self.output_dir):
