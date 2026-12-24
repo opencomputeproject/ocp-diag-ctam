@@ -94,7 +94,7 @@ class CTAMTestSingleDeviceUpdate(TestCase):
         failed_devices = []
         failure_reason = ""
 
-        if component_list := self.group.fw_update_ifc.ctam_get_updateable_devices_in_bundle():
+        if component_list := self.group.fw_update_ifc.ctam_get_updateable_devices_in_bundle(filtered=True):
             for device in component_list:
                 result = True
                 step1 = self.test_run().add_step(f"{self.__class__.__name__} run(), step1_{device}")  # type: ignore
@@ -150,7 +150,7 @@ class CTAMTestSingleDeviceUpdate(TestCase):
                 if result:
                     step5 = self.test_run().add_step(f"{self.__class__.__name__} run(), step5_{device}")
                     with step5.scope():
-                        status, status_msg = self.group.fw_update_ifc.ctam_fw_update_verify()
+                        status, status_msg = self.group.fw_update_ifc.ctam_fw_update_verify(specific_targets=[device])
                         failure_reason = status_msg
                         if status:
                             step5.add_log(
