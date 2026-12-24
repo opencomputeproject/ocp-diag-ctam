@@ -137,6 +137,30 @@ def get_exception_details(exec: Exception = ""):
     return traceback_details
 
 
+def get_output_base_dir(workspace):
+    """
+    Folder under which the TestRuns directory is created.
+
+    Defaults to the workspace. If "output_override_directory" in the workspace
+    test_runner.json is a non-empty string, that folder is used instead. A
+    relative path is taken relative to the workspace.
+
+    :param workspace: path to the workspace directory
+    :type workspace: str
+    :return: folder that will contain TestRuns
+    :rtype: str
+    """
+    override = None
+    try:
+        with open(os.path.join(workspace, "test_runner.json")) as runner_json:
+            override = json.load(runner_json).get("output_override_directory")
+    except (OSError, ValueError, AttributeError):
+        pass  # a missing or invalid test_runner.json is reported later
+    if isinstance(override, str) and override.strip():
+        return os.path.join(workspace, os.path.expanduser(override.strip()))
+    return workspace
+
+
 def main():
     args = parse_args()
     try:
@@ -150,7 +174,7 @@ def main():
         dt = datetime.now().strftime("%m_%d_%Y_%H_%M_%S")
         test_dir = "CTAM_LOGS"+"_{}".format(dt)
         if args.workspace:
-            logs_output_dir = os.path.join(args.workspace, "TestRuns", test_dir)
+            logs_output_dir = os.path.join(get_output_base_dir(args.workspace), "TestRuns", test_dir)
             print("Output Dir is : ", logs_output_dir)
         else:        
             logs_output_dir = os.path.join("..{}workspace".format(os.sep), "TestRuns", test_dir)
